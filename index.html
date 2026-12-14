@@ -290,8 +290,8 @@
         visibility: hidden;
     }
 
-    /* ============ 引导弹窗 ============ */
-    #onboarding {
+    /* ============ 玩法说明（只有点「说明」才打开，进页面不弹） ============ */
+    #help {
         position: fixed;
         inset: 0;
         z-index: 80;
@@ -300,15 +300,13 @@
         justify-content: center;
         padding: calc(20px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom));
         box-sizing: border-box;
-        background: rgba(5,13,26,.74);
+        background: rgba(5,13,26,.78);
         backdrop-filter: blur(6px);
-        animation: fade-in .4s ease both;
         overflow-y: auto;
     }
-    #onboarding[hidden] { display: none; }
-    @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+    #help[hidden] { display: none; }
 
-    .onboarding-card {
+    .help-card {
         width: 100%;
         max-width: 440px;
         padding: 26px 22px;
@@ -319,7 +317,7 @@
         box-shadow: 0 24px 70px rgba(0,0,0,.65);
         text-align: center;
     }
-    .onboarding-card h2 {
+    .help-card h2 {
         margin: 0 0 20px;
         color: #fceea7;
         font-family: 'Cinzel', 'Times New Roman', serif;
@@ -347,13 +345,13 @@
     .gesture-list strong { color: #d4af37; font-size: 13px; letter-spacing: 1px; font-weight: 600; }
     .gesture-list li > span:last-child { color: rgba(255,255,255,.62); font-size: 12px; line-height: 1.5; }
 
-    .onboarding-note {
+    .help-note {
         margin: 0 0 20px;
         color: rgba(255,255,255,.48);
         font-size: 11px;
         line-height: 1.8;
     }
-    .onboarding-note kbd {
+    .help-note kbd {
         display: inline-block;
         padding: 1px 5px;
         border: 1px solid rgba(212,175,55,.4);
@@ -362,7 +360,7 @@
         font-family: ui-monospace, Menlo, monospace;
         font-size: 10px;
     }
-    .onboarding-start { margin: 0 auto; min-width: 150px; }
+    .help-close { margin: 0 auto; min-width: 150px; }
 
     /* ============ 保存到相册浮层（iOS 用） ============ */
     #save-overlay {
@@ -434,20 +432,16 @@
         #toolbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
         .tool { min-width: 46px; padding: 8px 5px; font-size: 10px; border-radius: 10px; }
         .tool .ico { font-size: 16px; }
-        .onboarding-start { min-width: 150px; }
-        .onboarding-card { padding: 22px 18px; }
         #hint { font-size: 9px; }
     }
 
     @media (max-height: 520px) {
         #title { font-size: 20px; }
         #hint { display: none; }
-        .onboarding-card { max-height: 88vh; overflow-y: auto; }
     }
 
     @media (prefers-reduced-motion: reduce) {
         .spinner { animation: none; }
-        #onboarding { animation: none; }
         .tool.primary { animation: none; }
     }
 
@@ -562,9 +556,9 @@
 
 <input type="file" id="music-input" accept="audio/*" hidden>
 
-<!-- 首次进入的引导 -->
-<div id="onboarding" hidden>
-    <div class="onboarding-card">
+<!-- 玩法说明：默认隐藏，点「说明」才弹，进页面直接是圣诞树 -->
+<div id="help" hidden>
+    <div class="help-card">
         <h2>用手势控制这棵树</h2>
         <ul class="gesture-list">
             <li>
@@ -580,13 +574,13 @@
             <li>
                 <span class="gesture-emoji">🤏</span>
                 <strong>捏合手指</strong>
-                <span>随机抓一张照片放大到眼前</span>
+                <span>第一次放大主角照片，之后随机抽一张</span>
             </li>
         </ul>
-        <p class="onboarding-note">
+        <p class="help-note">
             没有摄像头也能玩：单指拖动旋转，双指缩放，<kbd>T</kbd> / <kbd>S</kbd> 切换形态。
         </p>
-        <button class="tool onboarding-start" id="onboarding-close" type="button">开始</button>
+        <button class="tool help-close" id="help-close" type="button">知道了</button>
     </div>
 </div>
 
@@ -1896,7 +1890,6 @@ function drawTitle(ctx, width, height) {
 
 
 /* ============================ ⑫ 界面 ============================ */
-const SEEN_KEY = 'grand-luxury-tree:onboarded';
 const BAR_KEY = 'grand-luxury-tree:bar-collapsed';
 
 /** 收起 / 展开底部控制栏；状态记在本地，刷新后保持原样 */
@@ -1935,6 +1928,13 @@ function toggleCamPreview() {
     applyCamPreviewHidden(!document.body.classList.contains('cam-preview-hidden'));
 }
 
+/* ---------- 玩法说明面板：默认关闭，只有点「说明」才弹 ---------- */
+function toggleHelp(show) {
+    const el = document.getElementById('help');
+    if (!el) return;
+    el.hidden = show === undefined ? !el.hidden : !show;
+}
+
 let toastTimer = null;
 
 function toast(text, ms = 3200) {
@@ -1961,22 +1961,6 @@ function hideLoader() {
     if (!loader) return;
     loader.style.opacity = '0';
     setTimeout(() => loader.remove(), 800);
-}
-
-function hasSeenOnboarding() {
-    try {
-        return localStorage.getItem(SEEN_KEY) === '1';
-    } catch {
-        return false;
-    }
-}
-
-function toggleOnboarding(show) {
-    const el = document.getElementById('onboarding');
-    if (!el) return;
-    el.hidden = !show;
-    if (show) return;
-    try { localStorage.setItem(SEEN_KEY, '1'); } catch {}
 }
 
 /* ====================== ⑫.4 背景音乐 ====================== */
@@ -2222,7 +2206,7 @@ function initUI() {
     document.getElementById('music-input').addEventListener('change', handleMusicFile);
     document.getElementById('tool-fs').addEventListener('click', toggleFullscreen);
     document.getElementById('tool-save').addEventListener('click', onSave);
-    document.getElementById('tool-help').addEventListener('click', () => toggleOnboarding(true));
+    document.getElementById('tool-help').addEventListener('click', () => toggleHelp(true));
     document.getElementById('bar-toggle').addEventListener('click', toggleBar);
 
     // 摄像头小窗：右上角 ✕ 收起，收起后画面左侧留一枚 📷 可以再打开
@@ -2246,13 +2230,11 @@ function initUI() {
     // 一进页面摄像头预览就是收起的（不留画面），点 📷 才展开
     applyCamPreviewHidden(true);
 
-    document.getElementById('onboarding-close').addEventListener('click', () => {
-        toggleOnboarding(false);
-        wakeHud();
-        // 借这一次点击同时申请摄像头、音乐、全屏：iOS 只在用户手势里放行
-        if (!cameraOn && !cameraBusy && !isDemoMode()) startCamera();
-        startMusic();
-        if (!document.fullscreenElement) toggleFullscreen();
+    document.getElementById('help-close').addEventListener('click', () => toggleHelp(false));
+
+    // 点说明卡片的空白背景也能关
+    document.getElementById('help').addEventListener('click', (e) => {
+        if (e.target.id === 'help') toggleHelp(false);
     });
 
     document.getElementById('save-close').addEventListener('click', () => {
@@ -2270,6 +2252,15 @@ function initUI() {
     // 观赏模式下控制条自动淡出，点一下屏幕再出现
     document.addEventListener('pointerdown', wakeHud, { passive: true });
     document.addEventListener('pointerdown', startMusic, { passive: true });
+
+    // 进页面后摄像头自动开；iOS 个别版本要「用户手势」才放行摄像头，第一次点屏幕补一次
+    let cameraGestureTried = false;
+    document.addEventListener('pointerdown', () => {
+        if (cameraGestureTried || cameraOn || cameraBusy || isDemoMode()) return;
+        cameraGestureTried = true;
+        startCamera();
+    }, { passive: true });
+
     armIdleTimer();
 
     window.addEventListener('keydown', onKeyDown);
@@ -2295,12 +2286,8 @@ function initUI() {
     updateMusicButton();
     updateFsButton();
 
-    if (!isDemoMode() && !hasSeenOnboarding()) {
-        toggleOnboarding(true);
-        document.getElementById('hud')?.classList.remove('faded');
-    } else if (isDemoMode()) {
-        document.body.classList.add('ui-hidden-all');
-    }
+    // 进页面直接就是圣诞树，不再自动弹玩法介绍（点「说明」才看）
+    if (isDemoMode()) document.body.classList.add('ui-hidden-all');
 }
 
 async function onSave(e) {
@@ -2330,7 +2317,7 @@ function onKeyDown(e) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (isDemoMode()) return;
 
-    if (e.key === 'Escape') { toggleOnboarding(false); return; }
+    if (e.key === 'Escape') { toggleHelp(false); return; }
 
     switch (e.key.toLowerCase()) {
         case 'b':
@@ -2364,27 +2351,68 @@ function onKeyDown(e) {
 
 
 /* ============================ ⑬ 启动 ============================ */
-/** 随机抽一张照片做特写（永远跳过主角照片，它只在第一次捏合出现） */
+/** 随机抽一张照片做特写：主角照片永远不参与，它只在第一次捏合出现 */
 function pickRandomPhoto() {
-    const all = particleSystem.filter((p) => p.type === 'PHOTO');
-    const normal = all.filter((p) => !p.isHero);
-    const pool = normal.length ? normal : all;   // 只有主角一张时，退回去免得空白
+    const pool = particleSystem.filter((p) => p.type === 'PHOTO' && !p.isHero);
     return pool.length ? pool[Math.floor(Math.random() * pool.length)].mesh : null;
 }
 
-let heroFocusUsed = false;   // 主角照片是否已经在特写里出现过了
+let heroFocusUsed = false;      // 主角照片是否已经在特写里出现过
+let heroFocusPending = false;   // 捏合时照片还没加载完，等挂上再补
+let photosLoaded = false;       // 第一批照片是否已经挂到树上
 
-/** 捏合时选哪张放大：第一次给主角，之后纯随机 */
+function findHeroPhoto() {
+    return particleSystem.find((p) => p.type === 'PHOTO' && p.isHero) || null;
+}
+
+/**
+ * 捏合时选哪张放大：
+ * · 第一次捏合一定给主角照片（照片还没加载完就先记一笔，加载完自动补上）
+ * · 之后纯随机，主角不再出现
+ * 转动/缩放树（张开手掌、拖动、双指缩放）不消耗这次机会，只认「第一次捏合」。
+ */
 function pickFocusPhoto() {
     if (!heroFocusUsed) {
-        const hero = particleSystem.find((p) => p.type === 'PHOTO' && p.isHero);
+        const hero = findHeroPhoto();
         if (hero) {
             heroFocusUsed = true;
+            heroFocusPending = false;
             console.info('[tree] 第一次捏合 → 主角照片');
             return hero.mesh;
         }
+
+        if (!photosLoaded) {
+            heroFocusPending = true;
+            console.info('[tree] 照片还没加载完，等挂上再亮主角照片');
+            return null;
+        }
+
+        // 照片已加载但没找到主角（文件缺失/被删），只能随机
+        heroFocusUsed = true;
+        console.warn('[tree] 没找到主角照片（heroFocus 指向的文件没加载到），改为随机');
     }
     return pickRandomPhoto();
+}
+
+/** 照片加载完后，如果之前捏合过但当时没有照片，就把主角照片补到眼前 */
+function settlePendingHeroFocus() {
+    photosLoaded = true;
+    if (!heroFocusPending || heroFocusUsed) return;
+
+    // 手已经松开（不在特写状态）就别硬弹，下次捏合照样先给主角
+    if (STATE.mode !== 'FOCUS') {
+        heroFocusPending = false;
+        return;
+    }
+
+    const hero = findHeroPhoto();
+    if (!hero) return;
+
+    heroFocusUsed = true;
+    heroFocusPending = false;
+    STATE.mode = 'FOCUS';
+    STATE.focusTarget = hero.mesh;
+    console.info('[tree] 补上第一次捏合的主角照片');
 }
 
 function boot() {
@@ -2409,12 +2437,13 @@ function boot() {
 
     loadInitialPhotos().then((n) => {
         if (n) console.info(`[tree] 已挂上 ${n} 张照片`);
+        settlePendingHeroFocus();
     });
 
     if (isDemoMode()) return;
 
-    // 自动尝试开摄像头：首次进入先让用户读完引导，点击「开始」时再申请权限
-    const autoCam = !new URLSearchParams(location.search).has('nocam') && hasSeenOnboarding();
+    // 直接进圣诞树，同时自动申请摄像头（?nocam=1 可关）
+    const autoCam = !new URLSearchParams(location.search).has('nocam');
     if (autoCam) setTimeout(() => { if (!cameraOn) startCamera(); }, 600);
 }
 
