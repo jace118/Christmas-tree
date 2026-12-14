@@ -645,7 +645,13 @@ const PHOTO_CONFIG = {
 
     maxCount: 60,            // 照片上限，防止一次导入几百张把显存吃光
     title: 'Merry Christmas',
-    watermark: ''            // 想留署名可填，例如 'github.com/Timo8848'
+    watermark: '',           // 想留署名可填，例如 'github.com/Timo8848'
+
+    // —— 第一次捏合单独放大的那张（主角照片）——
+    // 写 images/ 里的文件名，例如 '1.jpg'；也可以写完整网图地址。
+    // 规则：第一次捏合只放大这张，之后捏合全随机，这张不再出现在特写里。
+    // 留空 '' 则自动用加载到的第一张。
+    heroFocus: '1.jpg'
 };
 
 
@@ -1359,13 +1365,40 @@ function loadPhotoUrl(url) {
         if (remote) img.crossOrigin = 'anonymous';
         img.decoding = 'async';
 
-        img.onload = () => resolve(textureFromImage(img));
+        img.onload = () => {
+            const texture = textureFromImage(img);
+            // 记住来源，方便认出「第一次捏合要放大的那张」
+            texture.userData = { url, hero: isHeroUrl(url) };
+            resolve(texture);
+        };
         img.onerror = () => {
             console.warn('[tree] 照片加载失败：' + url);
             resolve(null);
         };
         img.src = url;
     });
+}
+
+/* ---------- 第一次捏合专用的「主角照片」 ---------- */
+let heroAssigned = false;    // 一场会话只认定一次，避免重名文件被反复抢
+
+/** 这张是不是主角照片（PHOTO_CONFIG.heroFocus；留空则认第一张） */
+function isHeroUrl(url) {
+    if (heroAssigned) return false;
+
+    const baseName = (u) => {
+        const tail = String(u).split(/[\\/]/).pop() || '';
+        try { return decodeURIComponent(tail).toLowerCase(); } catch { return tail.toLowerCase(); }
+    };
+
+    const wanted = String(PHOTO_CONFIG.heroFocus || '').trim();
+    if (!wanted) { heroAssigned = true; return true; }
+
+    if (baseName(wanted) === baseName(url)) {
+        heroAssigned = true;
+        return true;
+    }
+    return false;
 }
 
 function fromUrlList(list) {
@@ -1441,7 +1474,10 @@ function addPhotoToScene(texture) {
     group.scale.setScalar(0.8);
 
     photoMeshGroup.add(group);
-    particleSystem.push(new Particle(group, 'PHOTO'));
+
+    const particle = new Particle(group, 'PHOTO');
+    particle.isHero = !!(texture.userData && texture.userData.hero);
+    particleSystem.push(particle);
 
     queueLayout();
     return true;
@@ -1730,7 +1766,7 @@ function processGestures(result) {
     } else if (pinchRatio < g.pinchRatio) {
         if (STATE.mode !== 'FOCUS') {
             STATE.mode = 'FOCUS';
-            STATE.focusTarget = pickRandomPhoto();
+            STATE.focusTarget = pickFocusPhoto();
         }
     } else if (extensionRatio > g.openExtensionRatio) {
         STATE.mode = 'SCATTER';
@@ -1886,15 +1922,13 @@ function toggleBar() {
 }
 
 /* ---------- 摄像头预览小窗：可隐藏 ---------- */
-const CAM_KEY = 'grand-luxury-tree:cam-preview-hidden';
 
-/** 隐藏 / 显示摄像头预览小窗；状态记在本地，刷新后保持原样 */
-function applyCamPreviewHidden(hidden, persist = true) {
+/**
+ * 隐藏 / 显示摄像头预览小窗。
+ * 每次进入页面都默认隐藏（不记忆上次状态），点画面上的 📷 才展开。
+ */
+function applyCamPreviewHidden(hidden) {
     document.body.classList.toggle('cam-preview-hidden', hidden);
-
-    if (persist) {
-        try { localStorage.setItem(CAM_KEY, hidden ? '1' : '0'); } catch {}
-    }
 }
 
 function toggleCamPreview() {
@@ -2208,7 +2242,9 @@ function initUI() {
 
     // 上次是收起状态就保持收起
     try { if (localStorage.getItem(BAR_KEY) === '1') applyBarCollapsed(true, false); } catch {}
-    try { if (localStorage.getItem(CAM_KEY) === '1') applyCamPreviewHidden(true, false); } catch {}
+
+    // 一进页面摄像头预览就是收起的（不留画面），点 📷 才展开
+    applyCamPreviewHidden(true);
 
     document.getElementById('onboarding-close').addEventListener('click', () => {
         toggleOnboarding(false);
@@ -2328,9 +2364,27 @@ function onKeyDown(e) {
 
 
 /* ============================ ⑬ 启动 ============================ */
+/** 随机抽一张照片做特写（永远跳过主角照片，它只在第一次捏合出现） */
 function pickRandomPhoto() {
-    const photos = particleSystem.filter((p) => p.type === 'PHOTO');
-    return photos.length ? photos[Math.floor(Math.random() * photos.length)].mesh : null;
+    const all = particleSystem.filter((p) => p.type === 'PHOTO');
+    const normal = all.filter((p) => !p.isHero);
+    const pool = normal.length ? normal : all;   // 只有主角一张时，退回去免得空白
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)].mesh : null;
+}
+
+let heroFocusUsed = false;   // 主角照片是否已经在特写里出现过了
+
+/** 捏合时选哪张放大：第一次给主角，之后纯随机 */
+function pickFocusPhoto() {
+    if (!heroFocusUsed) {
+        const hero = particleSystem.find((p) => p.type === 'PHOTO' && p.isHero);
+        if (hero) {
+            heroFocusUsed = true;
+            console.info('[tree] 第一次捏合 → 主角照片');
+            return hero.mesh;
+        }
+    }
+    return pickRandomPhoto();
 }
 
 function boot() {
