@@ -702,6 +702,16 @@ const STATE = {
     userControllingCamera: false,
 };
 
+/* 手势判定用的节奏参数：防抖动、防连发 */
+const FOCUS_COOLDOWN = 700;   // 两次捏合至少间隔 700ms
+const FOCUS_HOLD = 350;       // 刚进特写这 350ms 内忽略「张开手掌」，免得照片一闪就没
+const HERO_HOLD_MIN = 1200;   // 主角照片至少完整显示 1.2s 才算真的亮过
+
+let pinchReleased = true;     // 手指是否已经明显分开（重新可以触发捏合）
+let lastFocusAt = 0;          // 上次开特写的时间戳
+let heroShownAt = 0;          // 主角照片这次开始显示的时间戳
+let heroSettled = false;      // 主角照片是否已经看够、用掉了这次机会
+
 /* 设备判定 */
 function isCoarsePointer() {
     return window.matchMedia?.('(pointer: coarse)').matches ?? false;
@@ -1752,17 +1762,32 @@ function processGestures(result) {
     setDebug(`size ${handSize.toFixed(3)} · ext ${extensionRatio.toFixed(2)} · pinch ${pinchRatio.toFixed(2)}`);
 
     const g = CONFIG.gestures;
+    const now = performance.now();
+
+    const isFist = extensionRatio < g.fistExtensionRatio;
+    const isPinch = pinchRatio < g.pinchRatio;
+    const isOpen = extensionRatio > g.openExtensionRatio;
+
+    // 手指要明显分开（1.9 倍阈值）才算「松开了」，
+    // 否则捏合时手指轻微抖动会被当成第二次捏合，主角照片一闪就被随机照片顶掉
+    if (!isPinch && pinchRatio > g.pinchRatio * 1.9) pinchReleased = true;
 
     // 先判握拳，否则大拇指贴近食指会被误判成捏合
-    if (extensionRatio < g.fistExtensionRatio) {
+    if (isFist) {
         STATE.mode = 'TREE';
         STATE.focusTarget = null;
-    } else if (pinchRatio < g.pinchRatio) {
-        if (STATE.mode !== 'FOCUS') {
+        pinchReleased = false;
+    } else if (isPinch) {
+        // 必须：已经松开过 + 过了冷却时间 + 当前不在特写里，才允许开一次特写
+        if (STATE.mode !== 'FOCUS' && pinchReleased && now - lastFocusAt > FOCUS_COOLDOWN) {
             STATE.mode = 'FOCUS';
             STATE.focusTarget = pickFocusPhoto();
+            lastFocusAt = now;
+            pinchReleased = false;
         }
-    } else if (extensionRatio > g.openExtensionRatio) {
+    } else if (isOpen && now - lastFocusAt > FOCUS_HOLD) {
+        // 刚进特写的头 350ms 内忽略「张开」判定：捏合时其余手指本来就是张开的，
+        // 一放开就判散开会把照片瞬间顶没
         STATE.mode = 'SCATTER';
         STATE.focusTarget = null;
     }
@@ -1993,7 +2018,7 @@ function updateMusicButton() {
     const ico = btn.querySelector('.ico');
     const label = btn.querySelector('span:last-child');
     btn.classList.toggle('active', bgmPlaying);
-    if (ico) ico.textContent = bgmPlaying ? '🎵' : (bgmBroken ? '＋' : '🔇');
+    if (ico) ico.textContent = bgmPlaying ? (bgm && bgm.muted ? '🔇' : '🎵') : (bgmBroken ? '＋' : '🔇');
     if (label) label.textContent = bgmBroken ? '加音乐' : '音乐';
 }
 
@@ -2009,22 +2034,26 @@ function fadeBgmTo(target) {
     }, 50);
 }
 
-/** 真正开始播放。浏览器要求必须由用户手势触发，所以这里只被点击事件调用。 */
+function ensureBgm() {
+    if (bgm) return bgm;
+    bgm = new Audio();
+    bgm.loop = MUSIC_CONFIG.loop;
+    bgm.preload = 'auto';
+    bgm.playsInline = true;
+    bgm.volume = 0;
+    bgm.addEventListener('error', markMusicBroken);
+    bgm.src = MUSIC_CONFIG.src;
+    return bgm;
+}
+
+/** 真正开始播放（有声）。浏览器要求必须由用户手势触发，所以这里主要被点击事件调用。 */
 async function startMusic() {
     if (bgmPlaying || bgmPending || bgmBroken) return false;
 
-    if (!bgm) {
-        bgm = new Audio();
-        bgm.loop = MUSIC_CONFIG.loop;
-        bgm.preload = 'auto';
-        bgm.playsInline = true;
-        bgm.volume = 0;
-        bgm.addEventListener('error', markMusicBroken);
-        bgm.src = MUSIC_CONFIG.src;
-    }
-
+    ensureBgm();
     bgmPending = true;
     try {
+        bgm.muted = false;
         bgm.volume = 0;
         await bgm.play();
         bgmPlaying = true;
@@ -2040,6 +2069,61 @@ async function startMusic() {
     }
 }
 
+/**
+ * 进页面就自动放音乐：
+ * 浏览器一律禁止「有声自动播放」，但允许「静音自动播放」。
+ * 所以先静音起播（进度条已经在走），等用户第一次点/摸屏幕再取消静音 + 淡入，
+ * 听感上就是打开页面音乐就在放了，只是开头几秒还是静音。
+ */
+async function startMusicMuted() {
+    if (bgmPlaying || bgmPending || bgmBroken) return false;
+
+    ensureBgm();
+    bgmPending = true;
+    try {
+        bgm.muted = true;
+        bgm.volume = 0;
+        await bgm.play();
+        bgmPlaying = true;
+        console.info('[music] 已静音起播，等第一次触摸取消静音');
+        return true;
+    } catch (err) {
+        if (err && err.name === 'NotSupportedError') markMusicBroken();
+        return false;
+    } finally {
+        bgmPending = false;
+        updateMusicButton();
+    }
+}
+
+/** 取消静音并淡入到设定音量；返回是否真的做了动作 */
+function unmuteMusic() {
+    if (!bgm || !bgmPlaying || !bgm.muted) return false;
+    bgm.muted = false;
+    bgm.volume = 0;
+    fadeBgmTo(MUSIC_CONFIG.volume);
+    updateMusicButton();
+    console.info('[music] 已取消静音，开始淡入');
+    return true;
+}
+
+/** 第一次用户手势：优先把静音的音乐放开，不行再有声起播一次 */
+function kickMusicOnGesture() {
+    if (unmuteMusic()) return;
+    startMusic();
+}
+
+/**
+ * 进页面时的自动播放尝试：
+ * 1）先试有声播放（浏览器给了站点「互动分」时会放行）
+ * 2）被拦下来再试静音播放（多数手机浏览器允许，第一次触摸立刻取消静音）
+ */
+async function tryAutoplayMusic() {
+    if (bgmPlaying || bgmPending || bgmBroken) return false;
+    if (await startMusic()) return true;
+    return startMusicMuted();
+}
+
 function markMusicBroken() {
     bgmBroken = true;
     bgmPlaying = false;
@@ -2052,6 +2136,8 @@ function markMusicBroken() {
 function toggleMusic() {
     if (bgmBroken) { pickMusicFile(); return; }
     if (bgmPlaying) {
+        // 静音自动播放还没解除时，点一下是「开声音」而不是「关掉」
+        if (bgm && bgm.muted) { unmuteMusic(); return; }
         if (bgm) { bgm.pause(); bgmPlaying = false; }
         updateMusicButton();
     } else {
@@ -2065,18 +2151,24 @@ function pickMusicFile() {
 
 /**
  * 先探一下 music/bgm.mp3 在不在：
- * 在 → 第一次点击就开始放；不在 → 按钮直接变成「加音乐」，免得每次点都空放一个 404 请求。
+ * 在 → 立刻静音起播（进页面就在放，第一次触摸取消静音）；
+ * 不在 → 按钮直接变成「加音乐」，免得每次点都空放一个 404 请求。
  */
 async function checkMusicAvailability() {
-    if (!MUSIC_CONFIG.src) { markMusicBroken(); return; }
-    if (/^(data:|blob:)/.test(MUSIC_CONFIG.src)) return;
+    if (!MUSIC_CONFIG.src) { markMusicBroken(); return false; }
+    if (/^(data:|blob:)/.test(MUSIC_CONFIG.src)) return true;
 
     try {
         const res = await fetch(MUSIC_CONFIG.src, { method: 'HEAD', cache: 'no-store' });
-        if (res.ok) console.info('[music] 背景音乐已就位：' + MUSIC_CONFIG.src);
-        else markMusicBroken();
+        if (res.ok) {
+            console.info('[music] 背景音乐已就位：' + MUSIC_CONFIG.src);
+            return true;
+        }
+        markMusicBroken();
+        return false;
     } catch {
         // file:// 下读不到响应头，留到第一次点击时再判断
+        return true;
     }
 }
 
@@ -2251,7 +2343,7 @@ function initUI() {
 
     // 观赏模式下控制条自动淡出，点一下屏幕再出现
     document.addEventListener('pointerdown', wakeHud, { passive: true });
-    document.addEventListener('pointerdown', startMusic, { passive: true });
+    document.addEventListener('pointerdown', kickMusicOnGesture, { passive: true });
 
     // 进页面后摄像头自动开；iOS 个别版本要「用户手势」才放行摄像头，第一次点屏幕补一次
     let cameraGestureTried = false;
@@ -2377,6 +2469,8 @@ function pickFocusPhoto() {
         if (hero) {
             heroFocusUsed = true;
             heroFocusPending = false;
+            heroSettled = false;
+            heroShownAt = performance.now();
             console.info('[tree] 第一次捏合 → 主角照片');
             return hero.mesh;
         }
@@ -2389,6 +2483,7 @@ function pickFocusPhoto() {
 
         // 照片已加载但没找到主角（文件缺失/被删），只能随机
         heroFocusUsed = true;
+        heroSettled = true;
         console.warn('[tree] 没找到主角照片（heroFocus 指向的文件没加载到），改为随机');
     }
     return pickRandomPhoto();
@@ -2410,9 +2505,38 @@ function settlePendingHeroFocus() {
 
     heroFocusUsed = true;
     heroFocusPending = false;
+    heroSettled = false;
+    heroShownAt = performance.now();
     STATE.mode = 'FOCUS';
     STATE.focusTarget = hero.mesh;
     console.info('[tree] 补上第一次捏合的主角照片');
+}
+
+/**
+ * 主角照片的「强制」保障：只要它还没被完整看够 1.2 秒就被别的动作顶掉，
+ * 就把这次机会还回去，下一次捏合继续给主角照片，绝不会被随机照片抢走。
+ */
+function enforceHeroFocusHold() {
+    if (!heroFocusUsed || heroSettled || !heroShownAt) return;
+
+    const hero = findHeroPhoto();
+    if (!hero) return;
+
+    const elapsed = performance.now() - heroShownAt;
+    const showing = STATE.mode === 'FOCUS' && STATE.focusTarget === hero.mesh;
+
+    if (showing) {
+        if (elapsed >= HERO_HOLD_MIN) heroSettled = true;
+        return;
+    }
+
+    if (elapsed < HERO_HOLD_MIN) {
+        heroFocusUsed = false;
+        heroShownAt = 0;
+        console.info('[tree] 主角照片没显示够，下次捏合再来一次');
+    } else {
+        heroSettled = true;
+    }
 }
 
 function boot() {
@@ -2428,7 +2552,12 @@ function boot() {
     createSnow();
     initPhotos();
     initUI();
-    checkMusicAvailability();
+    // 进页面就自动放音乐：先试有声，被拦就静音起播，第一次触摸/点击立刻取消静音
+    checkMusicAvailability().then(async (ok) => {
+        if (!ok) return;
+        const started = await tryAutoplayMusic();
+        if (!started && !bgmBroken) toast('轻点屏幕任意处，音乐就开始播放', 4200);
+    });
 
     // 先让画面动起来，再去后台加载照片和模型
     animate();
@@ -2462,6 +2591,7 @@ function animate() {
     updateParticles(dt, STATE.mode, STATE.focusTarget);
     updateSnow(dt);
     updateStar();
+    enforceHeroFocusHold();
 
     controls.update();
     composer.render();
